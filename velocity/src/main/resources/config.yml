@@ -1,0 +1,17 @@
+queue:
+  max-size: 500
+  target-server: "Eventos"
+  actionbar-format: "&eFila: &b{queue} &7#{position}"
+
+permissions:
+  vip: "duckqueue.vip"
+  admin: "duckqueue.admin"
+
+messages:
+  prefix: "&b[DuckQueue] "
+  queue-full: "&cA fila está cheia!"
+  queue-closed: "&cA fila está fechada!"
+  joined: "&aVocê entrou na fila de Eventos!"
+  left: "&eVocê saiu da fila."
+  not-in-queue: "&cVocê não está na fila."
+  admin-only: "&cVocê não tem permissão."
