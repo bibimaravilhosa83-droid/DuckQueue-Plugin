@@ -1,0 +1,5 @@
+name: DuckQueueLobby
+version: 1.0.0
+main: me.duckmc.queue.lobby.DuckQueueLobby
+api-version: '1.21'
+description: Menu de filas da DuckMC
