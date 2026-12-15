@@ -3,3 +3,13 @@ version: 1.0.0
 main: me.duckmc.queue.lobby.DuckQueueLobby
 api-version: '1.21'
 description: Menu de filas da DuckMC
+
+commands:
+  fila:
+    description: Abre o menu de gerenciamento da fila
+    usage: /fila
+
+permissions:
+  duckqueue.admin:
+    description: Permite gerenciar a fila
+    default: op
