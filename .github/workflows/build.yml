@@ -1,0 +1,34 @@
+name: Build DuckQueue
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: '9.2.1'
+
+      - name: Compilar Velocity
+        run: gradle -p velocity build
+
+      - name: Compilar Lobby
+        run: gradle -p lobby build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuckQueue-Plugins
+          path: |
+            velocity/build/libs/*.jar
+            lobby/build/libs/*.jar
