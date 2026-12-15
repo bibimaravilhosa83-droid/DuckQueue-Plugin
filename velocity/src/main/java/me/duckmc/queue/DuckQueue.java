@@ -3,19 +3,16 @@ package me.duckmc.queue;
 import com.google.inject.Inject;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
-import com.velocitypowered.api.event.connection.PluginMessageEvent;
-import com.velocitypowered.api.event.player.ServerConnectedEvent;
-import com.velocitypowered.api.event.player.DisconnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.title.Title;
 import org.slf4j.Logger;
 
 import java.util.*;
@@ -42,8 +39,7 @@ public class DuckQueue {
     private final MinecraftChannelIdentifier CHANNEL =
             MinecraftChannelIdentifier.from("duckqueue:control");
 
-    private String mode = "CLOSED";
-
+    private volatile String mode = "CLOSED";
     private ScheduledExecutorService scheduler;
 
     @Inject
@@ -70,8 +66,8 @@ public class DuckQueue {
 
         scheduler.scheduleAtFixedRate(
                 this::updateQueue,
-                1,
                 2,
+                3,
                 TimeUnit.SECONDS
         );
 
@@ -126,59 +122,57 @@ public class DuckQueue {
     }
 
     private void updateQueue() {
-        try {
-            RegisteredServer target = proxy.getServer("Eventos").orElse(null);
+        RegisteredServer target = proxy.getServer("Eventos").orElse(null);
 
-            if (target == null) {
-                return;
-            }
+        if (target == null || mode.equals("CLOSED") || queue.isEmpty()) {
+            return;
+        }
 
-            if (mode.equals("CLOSED") || queue.isEmpty()) {
-                updateActionBars();
+        target.ping().whenComplete((ping, error) -> {
+            if (error != null || ping == null) {
                 return;
             }
 
             int online = target.getPlayersConnected().size();
 
-            target.ping().whenComplete((ping, error) -> {
-                if (error != null || ping == null) {
-                    return;
-                }
+            int maximum = ping.getPlayers()
+                    .map(players -> players.getMax())
+                    .orElse(online);
 
-                int maximum = ping.getPlayers()
-                        .map(players -> players.getMax())
-                        .orElse(online);
+            if (online >= maximum) {
+                return;
+            }
 
-                if (online < maximum) {
-                    UUID next = queue.poll();
+            UUID next = queue.peek();
 
-                    if (next == null) {
-                        return;
-                    }
+            if (next == null) {
+                return;
+            }
 
-                    queued.remove(next);
+            Player player = proxy.getPlayer(next).orElse(null);
 
-                    proxy.getPlayer(next).ifPresent(player ->
-                            player.createConnectionRequest(target).connect()
-                                    .whenComplete((result, connectError) -> {
-                                        if (connectError != null
-                                                || result == null
-                                                || !result.isSuccessful()) {
-                                            player.sendMessage(Component.text(
-                                                    "§cNão foi possível entrar em Eventos."
-                                            ));
-                                        }
-                                        updateActionBars();
-                                    })
-                    );
-                }
-
+            if (player == null) {
+                queue.remove(next);
+                queued.remove(next);
                 updateActionBars();
-            });
+                return;
+            }
 
-        } catch (Exception exception) {
-            logger.error("Erro ao atualizar fila", exception);
-        }
+            queue.remove(next);
+            queued.remove(next);
+
+            player.createConnectionRequest(target).connect()
+                    .whenComplete((result, connectError) -> {
+                        if (connectError != null || result == null
+                                || !result.isSuccessful()) {
+                            player.sendMessage(Component.text(
+                                    "§cNão foi possível entrar em Eventos."
+                            ));
+                        }
+
+                        updateActionBars();
+                    });
+        });
     }
 
     private void updateActionBars() {
@@ -215,40 +209,31 @@ public class DuckQueue {
 
         event.setResult(PluginMessageEvent.ForwardResult.handled());
 
-        try {
-            String message = new String(event.getData());
+        String message = new String(event.getData());
 
-            if (message.contains("ALL")) {
-                mode = "ALL";
-            } else if (message.contains("VIP")) {
-                mode = "VIP";
-            } else if (message.contains("ADMINS")) {
-                mode = "ADMINS";
-            } else if (message.contains("CLOSED")) {
-                mode = "CLOSED";
-            }
-
-            logger.info("Modo da fila alterado para: " + mode);
-
-        } catch (Exception exception) {
-            logger.error("Erro ao receber configuração da fila", exception);
+        if (message.contains("MODE|ALL")) {
+            mode = "ALL";
+        } else if (message.contains("MODE|VIP")) {
+            mode = "VIP";
+        } else if (message.contains("MODE|ADMINS")) {
+            mode = "ADMINS";
+        } else if (message.contains("MODE|CLOSED")) {
+            mode = "CLOSED";
         }
+
+        logger.info("Modo da fila: " + mode);
     }
 
     private class EventosCommand implements SimpleCommand {
-
         @Override
         public void execute(Invocation invocation) {
-            if (!(invocation.source() instanceof Player player)) {
-                return;
+            if (invocation.source() instanceof Player player) {
+                join(player);
             }
-
-            join(player);
         }
     }
 
     private class FilaCommand implements SimpleCommand {
-
         @Override
         public void execute(Invocation invocation) {
             if (!(invocation.source() instanceof Player player)) {
@@ -283,22 +268,20 @@ public class DuckQueue {
                 return;
             }
 
-            if (queued.contains(player.getUniqueId())) {
-                int position = 0;
+            int position = 0;
 
-                for (UUID id : queue) {
-                    position++;
-                    if (id.equals(player.getUniqueId())) {
-                        break;
-                    }
+            for (UUID id : queue) {
+                position++;
+
+                if (id.equals(player.getUniqueId())) {
+                    player.sendMessage(Component.text(
+                            "§bSua posição na fila: §f#" + position
+                    ));
+                    return;
                 }
-
-                player.sendMessage(Component.text(
-                        "§bSua posição na fila: §f#" + position
-                ));
-            } else {
-                player.sendMessage(Component.text("§cVocê não está na fila."));
             }
+
+            player.sendMessage(Component.text("§cVocê não está na fila."));
         }
     }
 
@@ -310,4 +293,4 @@ public class DuckQueue {
 
         proxy.getChannelRegistrar().unregister(CHANNEL);
     }
-                        }
+            }
